@@ -10,9 +10,10 @@ import re
 """
 
 from datetime import datetime, timezone
-import re
 import asyncio
+import logging
 import os
+import re
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
@@ -260,6 +261,7 @@ def run_agent(req: AgentRequest, request: Request):
     import time
     from datetime import datetime, timezone
 
+    logger = logging.getLogger("api.main")
     start = time.time()
 
     # ── 1. Real ephemeris & aspects ──
