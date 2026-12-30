@@ -9,7 +9,6 @@ from functools import wraps
 
 from fastapi import Request
 from fastapi.responses import JSONResponse
-from flask import request as flask_request
 
 from core.error_schema import Forbidden, InternalError, Unauthorized, format_error
 from core.settings import get_settings
@@ -90,9 +89,11 @@ def _resolve_request(args, kwargs):
             return a, a.url.path
     # Flask fallback: only meaningful inside an active Flask request context.
     try:
+        from flask import request as flask_request
+
         if flask_request:
             return flask_request, flask_request.path
-    except RuntimeError:
+    except (RuntimeError, ImportError):
         pass
     return None, None
 
