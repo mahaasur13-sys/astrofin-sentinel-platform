@@ -1,7 +1,15 @@
 """XAUUSD 4H Improved Signal — Production Strategy.
 
-Backtest results (2024-01-01 → 2026-07-31):
-  Sharpe 1.97, Total Return +54.4%, Max DD −8.2%, 41 trades, Win Rate 70.7%, Entry 0.08
+No edge found: do not trade on these signals or sell them as forecasts.
+
+History check of 2026-12-30 (scripts/signal_history_check.py, PAXG/USDT 4h, 13 888 candles),
+on the periods the strategy was not tuned on (2021-02 → 2023-12 and 2026-08 → 2026-12):
+  direction guessed in 50.1% of 3 842 signals (95% interval 48.5–51.7%);
+  return -91.9% trading only while a signal lasts, -59.6% holding until the opposite one
+  (0.1% fee per trade side); buy and hold over the same periods: -4.9%.
+
+The earlier claim here (2024-01 → 2026-07: +54.4%, win rate 70.7%, 41 trades) did not hold up.
+On that period the check gives +51.5% before fees and -24.8% after them; buy and hold gave +99.5%.
 """
 
 import json, math, os, statistics, sys  # noqa: E401, F401 — restored verbatim from the original module
