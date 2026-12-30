@@ -4,7 +4,7 @@ import { useState, useRef, useEffect } from 'react';
 
 const QUICK_BUTTONS = [
   { id: 'luck',     label: 'Удача',       icon: '🟢', color: '#22c55e', endpoint: '/api/v1/astro/interpretation' },
-  { id: 'muhurta',  label: 'Muhurta: 90/100', icon: '⭐', color: '#eab308', endpoint: '/api/v1/astro/interpretation' },
+  { id: 'muhurta',  label: 'Muhurta', icon: '⭐', color: '#eab308', endpoint: '/api/v1/astro/interpretation' },
   { id: 'factors',  label: 'Астро-факторы', icon: '🔮', color: '#a78bfa', endpoint: '/api/v1/astro/aspects' },
   { id: 'amrit',    label: 'Amrit',       icon: '💎', color: '#3b82f6', endpoint: '/api/v1/astro/interpretation' },
   { id: 'agents',   label: 'Все 13 агентов', icon: '🤖', color: '#f97316', endpoint: '/api/v1/dashboard' },
@@ -23,24 +23,27 @@ function savePrompts(prompts: string[]) {
 
 /* ── Formatting helpers ── */
 
+const NO_DATA = 'нет данных';
+const outOf100 = (v: unknown): string => (typeof v === 'number' ? `${v}/100` : NO_DATA);
+
 function formatInterpretation(d: any, btnId: string): string {
   const lines: string[] = [];
   if (btnId === 'muhurta' || btnId === 'amrit') {
     lines.push(
       `### 🕉️ Muhurta & Timing`,
       ``,
-      `**Muhurta Score:** ${d.muhurta_score ?? 90}/100`,
-      `**Choghadiya:** ${d.choghadiya_current?.name || 'Amrit'} (${d.choghadiya_current?.quality || 'благоприятное'})`,
-      `**Nakshatra:** ${d.nakshatra || 'Hasta'} (${d.nakshatra_grade || 'благоприятная'})`,
+      `**Muhurta Score:** ${outOf100(d.muhurta_score)}`,
+      `**Choghadiya:** ${d.choghadiya_current ? `${d.choghadiya_current.name} (${d.choghadiya_current.quality})` : NO_DATA}`,
+      `**Nakshatra:** ${d.nakshatra ? `${d.nakshatra} (${outOf100(d.nakshatra_grade)})` : NO_DATA}`,
       ``,
-      `**Рекомендация:** ${d.verdict_icon || '🌟'} ${d.verdict || 'Благоприятное время для входа'} (score: ${d.composite_score ?? 77}/100)`,
+      `**Рекомендация:** ${d.verdict_icon || '⚪'} ${d.verdict_text || NO_DATA} (score: ${outOf100(d.composite_score)})`,
     );
   } else {
     lines.push(
       `### 🌟 ${btnId === 'luck' ? 'Удача' : 'Анализ'} на текущий момент`,
       ``,
-      `**Вердикт:** ${d.verdict_icon || '🌟'} ${d.verdict || 'Благоприятно'} (${d.composite_score ?? 77}/100)`,
-      `**Muhurta:** ${d.muhurta_score ?? 90}/100 · **Choghadiya:** ${d.choghadiya_current?.name || 'Amrit'} · **Nakshatra:** ${d.nakshatra || 'Hasta'}`,
+      `**Вердикт:** ${d.verdict_icon || '⚪'} ${d.verdict_text || NO_DATA} (${outOf100(d.composite_score)})`,
+      `**Muhurta:** ${outOf100(d.muhurta_score)} · **Choghadiya:** ${d.choghadiya_current?.name || NO_DATA} · **Nakshatra:** ${d.nakshatra || NO_DATA}`,
     );
   }
   // Top favourable aspects
@@ -61,7 +64,7 @@ function formatAspects(d: any): string {
   if (d.aspects?.length) {
     lines.push(`**Всего аспектов:** ${d.aspects.length}`, ``);
     d.aspects.forEach((a: any) => {
-      lines.push(`${a.icon || '·'} **${a.planet1} ${a.type} ${a.planet2}** — orb: ${a.orb?.toFixed(2) ?? a.orb}° · score: ${a.score}`);
+      lines.push(`${a.icon || '·'} **${a.planet1} ${a.type} ${a.planet2}** — orb: ${a.orb?.toFixed(2) ?? a.orb}°`);
     });
   } else {
     lines.push('Нет активных аспектов.');
@@ -83,10 +86,10 @@ function formatDashboard(d: any): string {
     ``,
     `### 🏛️ Финальное совместное решение:`,
     ``,
-    `**Action:** ${d.ensemble?.signal || 'NEUTRAL'}`,
-    `**Confidence:** ${Math.round((d.ensemble?.confidence || 0) * 100)}%`,
-    `**Safety Gate:** ${d.safety_gate || 'SAFE'}`,
-    `**PnL:** $${d.pnl?.toFixed(2) || '2,847.00'}`,
+    `**Action:** ${d.ensemble?.signal || NO_DATA}`,
+    `**Confidence:** ${typeof d.ensemble?.confidence === 'number' ? `${Math.round(d.ensemble.confidence * 100)}%` : NO_DATA}`,
+    `**Safety Gate:** ${d.safety_gate || NO_DATA}`,
+    `**PnL:** ${typeof d.pnl === 'number' ? `$${d.pnl.toFixed(2)}` : NO_DATA}`,
   ];
   // Agent analysis if present
   if (d.agent_analysis && Object.keys(d.agent_analysis).length > 0) {
@@ -149,12 +152,11 @@ export default function AstroMindChatV2() {
       });
       if (!r.ok) throw new Error(`HTTP ${r.status}`);
       const d = await r.json();
-      const content = d.result || d.output || JSON.stringify(d, null, 2);
+      const answer = d.result ?? d.output ?? d;
+      const content = typeof answer === 'string' ? answer : JSON.stringify(answer, null, 2);
       setMsgs(prev => [...prev, { role: 'assistant', content }]);
     } catch (e: any) {
-      // Fallback — mock 13-agent response
-      const mock = generateMockAgentResponse(p);
-      setMsgs(prev => [...prev, { role: 'assistant', content: mock }]);
+      setMsgs(prev => [...prev, { role: 'assistant', content: `⚠️ Агенты недоступны (${e.message}). Решения нет.` }]);
     } finally { setLoading(false); }
   };
 
@@ -244,43 +246,4 @@ export default function AstroMindChatV2() {
       )}
     </div>
   );
-}
-
-/* ── Mock 13‑agent ensemble response (fallback when /agent/run down) ── */
-
-function generateMockAgentResponse(prompt: string): string {
-  const agents = [
-    ['Trend Follower', 'LONG', 85],
-    ['Mean Reversion', 'NEUTRAL', 60],
-    ['Gann Agent', 'LONG', 61],
-    ['Bradley Agent', 'NEUTRAL', 40],
-    ['Elliot Agent', 'LONG', 70],
-    ['Fundamental', 'LONG', 78],
-    ['Macro', 'LONG', 72],
-    ['Quant', 'NEUTRAL', 55],
-    ['Options Flow', 'SHORT', 48],
-    ['Sentiment', 'LONG', 67],
-    ['Bull Researcher', 'LONG', 88],
-    ['Bear Researcher', 'SHORT', 35],
-    ['Astro‑Sentiment', 'LONG', 92],
-  ];
-  const longs = agents.filter(a => a[1] === 'LONG').length;
-  const confs = agents.map(a => a[2] as number);
-  const avgConf = Math.round(confs.reduce((s, c) => s + c, 0) / confs.length);
-
-  return [
-    `### 🤖 Решения 13 агентов (по запросу: «${prompt.slice(0, 60)}…»):`,
-    '',
-    ...agents.map(([name, sig, conf]) => {
-      const icon = sig === 'LONG' ? '🟢' : sig === 'SHORT' ? '🔴' : '🟡';
-      return `${icon} **${name}:** ${sig} | Confidence: ${conf}%`;
-    }),
-    '',
-    `### 🏛️ Финальное совместное решение:`,
-    '',
-    `**Action:** ${longs >= 7 ? 'LONG' : longs <= 4 ? 'SHORT' : 'NEUTRAL'}`,
-    `**Confidence:** ${avgConf}%`,
-    `**Консенсус:** ${longs}/13 агентов за LONG`,
-    `**Рекомендация:** Открыть позицию с RR 1:3.5`,
-  ].join('\n');
 }

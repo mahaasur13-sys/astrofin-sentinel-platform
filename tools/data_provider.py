@@ -7,14 +7,15 @@ Fallback 2: Twelve Data (free tier: 800 req/day)
 import os
 from datetime import datetime, timezone
 
-import logging as _log
+import logging
+
 try:
     import httpx as _http
 except ImportError:
     import urllib.request as _urllib_request
     _http = None
 
-import yfinance as yf
+logger = logging.getLogger(__name__)
 
 # ── API Keys (from environment) ────────────────────────────────────────────────
 METALS_API_KEY = os.environ.get("METALS_API_KEY", "")
@@ -239,6 +240,8 @@ def _fetch_yfinance_lib(
     symbol: str, interval: str = "1d", period: str = "60d", limit: int = 500
 ) -> list[OHLCV]:
     """yfinance library fallback (works for most standard symbols)."""
+    import yfinance as yf  # lazy: optional fallback provider, not a hard dependency
+
     ySymbol = _to_yahoo_symbol(symbol)
     yInterval = _to_yahoo_interval(interval)
 
@@ -382,7 +385,7 @@ def fetch_ohlcv(
     except (
         Exception
     ) as yv8_err:  # noqa: BLE001 — provider chain tolerates third-party errors
-        log.info(f"[data_provider] Yahoo v8 failed for {symbol}: {yv8_err}")
+        logger.info(f"[data_provider] Yahoo v8 failed for {symbol}: {yv8_err}")
 
     # 2. yfinance library fallback
     try:
@@ -390,7 +393,7 @@ def fetch_ohlcv(
     except (
         Exception
     ) as yf_err:  # noqa: BLE001 — provider chain tolerates third-party errors
-        log.info(f"[data_provider] yfinance lib failed for {symbol}: {yf_err}")
+        logger.info(f"[data_provider] yfinance lib failed for {symbol}: {yf_err}")
 
     # 3. Twelve Data
     if TWELVE_DATA_KEY:
@@ -399,7 +402,7 @@ def fetch_ohlcv(
         except (
             Exception
         ) as td_err:  # noqa: BLE001 — provider chain tolerates third-party errors
-            log.info(f"[data_provider] Twelve Data failed for {symbol}: {td_err}")
+            logger.info(f"[data_provider] Twelve Data failed for {symbol}: {td_err}")
 
     # 4. metals-api
     if METALS_API_KEY and symbol in METALS_API_SYMBOLS:
@@ -408,7 +411,7 @@ def fetch_ohlcv(
         except (
             Exception
         ) as ma_err:  # noqa: BLE001 — provider chain tolerates third-party errors
-            log.info(f"[data_provider] metals-api failed for {symbol}: {ma_err}")
+            logger.info(f"[data_provider] metals-api failed for {symbol}: {ma_err}")
 
     raise ValueError(f"All providers failed for {symbol}")
 
@@ -463,6 +466,6 @@ def fetch_multi_ohlcv(
         except (
             Exception
         ) as e:  # noqa: BLE001 — provider chain tolerates third-party errors
-            log.info(f"[data_provider] Failed {sym}: {e}")
+            logger.info(f"[data_provider] Failed {sym}: {e}")
             result[sym] = []
     return result

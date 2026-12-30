@@ -28,7 +28,8 @@ if not DB_URL:
 
 from datetime import datetime
 
-sys.path.insert(0, "/home/workspace")
+# Import trading_engine from the checkout this file lives in, not from a fixed path.
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from trading_engine.signals.production_strategy import ProductionStrategy
 from trading_engine.risk.manager import RiskManager
