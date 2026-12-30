@@ -304,11 +304,13 @@ def test_route_agent_run_preserves_graceful_defaults():
         resp = client.post("/api/v1/agent/run", json={"agentId": "1", "prompt": "test"})
 
     assert resp.status_code == 200
-    factors = resp.json()["result"]["ensemble"]["risk_factors"]
-    # No invented 50/100: missing data is reported as missing.
-    assert "Muhurta score: unavailable (placeholder — not computed)" in factors
-    assert resp.json()["result"]["aspects_source"] == "unavailable"
-    assert "Aspects found: 0" in factors
+    result = resp.json()["result"]
+    # Without a real price the agents are not run and no recommendation is invented.
+    assert result["price"] is None
+    assert result["price_source"] == "unavailable"
+    assert result["agents"] == []
+    assert result["ensemble"] is None
+    assert result["aspects_source"] == "unavailable"
 
 
 # ── route: /api/v1/astro/interpretation (graceful default) ───────────────
