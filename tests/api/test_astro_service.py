@@ -305,7 +305,9 @@ def test_route_agent_run_preserves_graceful_defaults():
 
     assert resp.status_code == 200
     factors = resp.json()["result"]["ensemble"]["risk_factors"]
-    assert "Muhurta score: 50/100" in factors
+    # No invented 50/100: missing data is reported as missing.
+    assert "Muhurta score: unavailable (placeholder — not computed)" in factors
+    assert resp.json()["result"]["aspects_source"] == "unavailable"
     assert "Aspects found: 0" in factors
 
 
@@ -325,9 +327,13 @@ def test_route_interpretation_preserves_graceful_default():
     body = resp.json()
     assert body["top_favourable"] == []
     assert body["top_unfavourable"] == []
-    # composite = 50 + aspect_avg*5 + muhurta_score*0.3 with aspects=[] and the
-    # unchanged graceful muhurta_score=100 default from the route's try block.
-    assert body["composite_score"] == 80.0
+    assert body["aspects_source"] == "unavailable"
+    # No invented muhurta_score: the composite exists only when the panchanga was computed.
+    if body["muhurta_score"] is None:
+        assert body["composite_score"] is None
+        assert body["verdict"] == "unavailable"
+    else:
+        assert body["composite_score"] == round(50 + body["muhurta_score"] * 0.3, 1)
 
 
 def test_route_interpretation_swiss_success():
