@@ -92,3 +92,10 @@ class AstroService:
             aspects=list(getattr(report, "aspects", None) or []),
             source=batch.source,
         )
+
+    @require_ephemeris
+    def compute_muhurta(self, moment: datetime | None = None) -> dict:
+        """Current muhurta score and its parts; raises when it cannot be computed."""
+        from core.panchanga import calculate_current_muhurta
+
+        return calculate_current_muhurta(moment or datetime.now(timezone.utc))

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Offsite copy of the newest pg_dump + state.json to Backblaze B2 (S3 API).
+# Offsite copy of the newest dump of each database + state.json to Backblaze B2 (S3 API).
 # Credentials come from a 600 root file via env only — never argv, never logs.
 set -euo pipefail
 
@@ -12,6 +12,7 @@ ENDPOINT=${B2_ENDPOINT:-https://s3.us-east-005.backblazeb2.com}
 REGION=${B2_REGION:-us-east-005}
 RCLONE=${RCLONE:-/usr/local/bin/rclone}
 PREFIX=pgdump
+DBS=${OFFSITE_DBS:-roma astrofin astrofin_db}  # roma_test holds only test data
 
 log() { printf '%s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*"; }
 
@@ -65,39 +66,55 @@ export RCLONE_CONFIG_B2_TYPE=s3 \
   RCLONE_CONFIG_B2_SECRET_ACCESS_KEY="$B2_APP_KEY" \
   RCLONE_CONFIG_B2_NO_CHECK_BUCKET=true
 
-dump=$(ls -1t "$OUT_DIR"/roma-*.dump 2>/dev/null | head -1 || true)
-if [ -z "$dump" ]; then
-  log "no roma-*.dump in $OUT_DIR"
-  write_state fail 0 ""
-  exit 1
-fi
-
 ym=$(date -u +%Y/%m)
-key="$PREFIX/$ym/$(basename "$dump")"
-key_state="$PREFIX/$ym/state.json"
-local_sha=$(sha256sum "$dump" | cut -d' ' -f1)
-local_size=$(stat -c %s "$dump")
 
-log "offsite start file=$(basename "$dump") size=$local_size sha256=$local_sha target=b2:$BUCKET/$key"
-
-upload() {
-  "$RCLONE" copyto --checksum --stats 0 --log-level ERROR "$dump" "b2:$BUCKET/$key"
-  "$RCLONE" copyto --checksum --stats 0 --log-level ERROR "$OUT_DIR/state.json" "b2:$BUCKET/$key_state"
+# Copy one dump and read it back from B2; prints its size on success.
+copy_dump() {
+  local dump="$1" key size sha remote_sha
+  key="$PREFIX/$ym/$(basename "$dump")"
+  size=$(stat -c %s "$dump")
+  sha=$(sha256sum "$dump" | cut -d' ' -f1)
+  log "offsite start file=$(basename "$dump") size=$size sha256=$sha target=b2:$BUCKET/$key" >&2
+  if ! "$RCLONE" copyto --checksum --stats 0 --log-level ERROR "$dump" "b2:$BUCKET/$key"; then
+    log "result=fail stage=upload file=$(basename "$dump")" >&2
+    return 1
+  fi
+  remote_sha=$("$RCLONE" cat "b2:$BUCKET/$key" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)
+  if [ "$remote_sha" != "$sha" ]; then
+    log "result=fail stage=verify file=$(basename "$dump") remote_sha256=$remote_sha local_sha256=$sha" >&2
+    return 1
+  fi
+  log "result=ok file=$(basename "$dump") bytes=$size sha256=$sha object=b2:$BUCKET/$key" >&2
+  printf '%s' "$size"
 }
-if ! upload; then
-  log "result=fail stage=upload file=$(basename "$dump")"
-  write_state fail "$local_size" "$key"
-  exit 1
+
+# One failed database must not stop the others, but it does fail the run.
+ok=1 total=0 objects=""
+for db in $DBS; do
+  # The digit keeps "astrofin" from matching astrofin_db dumps.
+  dump=$(ls -1t "$OUT_DIR/$db"-[0-9]*.dump 2>/dev/null | head -1 || true)
+  if [ -z "$dump" ]; then
+    log "result=fail stage=find no $db-*.dump in $OUT_DIR"
+    ok=0
+    continue
+  fi
+  if size=$(copy_dump "$dump"); then
+    total=$((total + size))
+    objects="${objects:+$objects }$PREFIX/$ym/$(basename "$dump")"
+  else
+    ok=0
+  fi
+done
+
+if ! "$RCLONE" copyto --checksum --stats 0 --log-level ERROR "$OUT_DIR/state.json" "b2:$BUCKET/$PREFIX/$ym/state.json"; then
+  log "result=fail stage=upload file=state.json"
+  ok=0
 fi
 
-remote_size=$("$RCLONE" lsjson "b2:$BUCKET/$key" 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); d=d if isinstance(d,list) else [d]; print(d[0]["Size"] if d else "")' || true)
-remote_sha=$("$RCLONE" cat "b2:$BUCKET/$key" 2>/dev/null | sha256sum | cut -d' ' -f1 || true)
-
-if [ "$remote_size" != "$local_size" ] || [ "$remote_sha" != "$local_sha" ]; then
-  log "result=fail stage=verify remote_size=$remote_size remote_sha256=$remote_sha local_size=$local_size local_sha256=$local_sha"
-  write_state fail "$local_size" "$key"
+if [ "$ok" -ne 1 ]; then
+  write_state fail "$total" "$objects"
+  log "run result=fail bytes=$total"
   exit 1
 fi
-
-write_state ok "$local_size" "$key"
-log "result=ok file=$(basename "$dump") bytes=$local_size sha256=$local_sha object=b2:$BUCKET/$key state_object=b2:$BUCKET/$key_state"
+write_state ok "$total" "$objects"
+log "run result=ok bytes=$total"

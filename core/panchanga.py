@@ -210,68 +210,88 @@ def get_karana(moon_degree: float) -> dict:
     }
 
 
+def _as_samara(dt: datetime) -> datetime:
+    """Samara-local time; a naive datetime is read as UTC."""
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).astimezone(SAMARA_TZ)
+
+
+def _choghadiya_periods(sunrise: datetime, sunset: datetime, next_sunrise: datetime) -> list[tuple[datetime, datetime, dict]]:
+    """16 (start, end, slot) periods: 8 from sunrise to sunset, 8 from sunset to the next sunrise."""
+    names = _CHOGHADIYA_TABLE[_DAY_NAMES[sunrise.weekday()]]
+    periods = []
+    for night, begin, finish in ((False, sunrise, sunset), (True, sunset, next_sunrise)):
+        step = (finish - begin) / 8
+        for i, name in enumerate(names):
+            start, end = begin + step * i, begin + step * (i + 1)
+            quality = CHOGHADIYA_QUALITY.get(name, "neutral")
+            slot = {
+                "period": i + 1 + (8 if night else 0),
+                "name": name,
+                "start": start.strftime("%H:%M"),
+                "end": end.strftime("%H:%M"),
+                "quality": quality,
+                "icon": CHOGHADIYA_ICONS.get(name, "❓"),
+                "recommended": quality == "auspicious",
+            }
+            if night:
+                slot["night"] = True
+            periods.append((start, end, slot))
+    return periods
+
+
+def _day_periods(midnight: datetime) -> list[tuple[datetime, datetime, dict]]:
+    """Periods of one Samara day. Sunrise and sunset are searched from local midnight,
+    so both belong to that day whatever the time of the request."""
+    sunrise, sunset = _sunrise_sunset(midnight)
+    next_sunrise, _ = _sunrise_sunset(midnight + timedelta(days=1))
+    return _choghadiya_periods(sunrise, sunset, next_sunrise)
+
+
 def get_choghadiya(dt: datetime) -> list[dict]:
     """Return Choghadiya periods for the day using real sunrise/sunset (pyswisseph, Samara coords)."""
+    midnight = _as_samara(dt).replace(hour=0, minute=0, second=0, microsecond=0)
     try:
-        sunrise, sunset = _sunrise_sunset(dt)
+        periods = _day_periods(midnight)
     except RuntimeError:
-        sunrise = dt.replace(hour=4, minute=38, second=0, microsecond=0, tzinfo=SAMARA_TZ)
-        sunset = dt.replace(hour=20, minute=53, second=0, microsecond=0, tzinfo=SAMARA_TZ)
+        sunrise = midnight.replace(hour=4, minute=38)
+        periods = _choghadiya_periods(sunrise, midnight.replace(hour=20, minute=53), sunrise + timedelta(days=1))
+    return [slot for _, _, slot in periods]
 
-    # Next sunrise for night Choghadiya
-    next_dt = dt + timedelta(days=1)
-    try:
-        next_sunrise, _ = _sunrise_sunset(next_dt)
-    except RuntimeError:
-        next_sunrise = dt.replace(hour=4, minute=38, second=0, microsecond=0, tzinfo=SAMARA_TZ) + timedelta(days=1)
 
-    day_secs = (sunset - sunrise).total_seconds()
-    night_secs = (next_sunrise - sunset).total_seconds()
-    day_period_secs = day_secs / 8
-    night_period_secs = night_secs / 8
+def get_sidereal_longitudes(dt: datetime) -> tuple[float, float]:
+    """Sidereal (Lahiri) longitudes of the Moon and the Sun, in degrees."""
+    jd = _julday(_as_samara(dt).astimezone(timezone.utc))
+    swe.set_sid_mode(swe.SIDM_LAHIRI)
+    flags = swe.FLG_SWIEPH | swe.FLG_SIDEREAL
+    moon, sun = (swe.calc_ut(jd, body, flags)[0][0] % 360 for body in (swe.MOON, swe.SUN))
+    return moon, sun
 
-    day_of_week_idx = dt.weekday()
-    day_name = _DAY_NAMES[day_of_week_idx]
-    periods = _CHOGHADIYA_TABLE[day_name]
 
-    results = []
+def calculate_current_muhurta(dt: datetime) -> dict:
+    """Muhurta score (0-100) at ``dt`` with the parts it was built from.
 
-    # Day Choghadiya (8 periods: sunrise → sunset)
-    for i in range(8):
-        ps = sunrise + timedelta(seconds=day_period_secs * i)
-        pe = sunrise + timedelta(seconds=day_period_secs * (i + 1))
-        chog_name = periods[i]
-        quality = CHOGHADIYA_QUALITY.get(chog_name, "neutral")
-        icon = CHOGHADIYA_ICONS.get(chog_name, "❓")
-        results.append({
-            "period": i + 1,
-            "name": chog_name,
-            "start": ps.strftime("%H:%M"),
-            "end": pe.strftime("%H:%M"),
-            "quality": quality,
-            "icon": icon,
-            "recommended": quality == "auspicious",
-        })
+    Raises instead of substituting defaults: a missing input must never look like a score.
+    """
+    local = _as_samara(dt)
+    midnight = local.replace(hour=0, minute=0, second=0, microsecond=0)
+    periods = _day_periods(midnight)
+    if local < periods[0][0]:  # before sunrise the previous day's night still runs
+        periods = _day_periods(midnight - timedelta(days=1))
+    current = next((slot for start, end, slot in periods if start <= local < end), None)
+    if current is None:
+        raise RuntimeError(f"no Choghadiya period covers {local.isoformat()}")
 
-    # Night Choghadiya (8 periods: sunset → next sunrise)
-    for i in range(8):
-        ps = sunset + timedelta(seconds=night_period_secs * i)
-        pe = sunset + timedelta(seconds=night_period_secs * (i + 1))
-        chog_name = periods[(i + 8) % 8] if i < 8 else periods[i]
-        quality = CHOGHADIYA_QUALITY.get(chog_name, "neutral")
-        icon = CHOGHADIYA_ICONS.get(chog_name, "❓")
-        results.append({
-            "period": i + 9,
-            "name": chog_name,
-            "start": ps.strftime("%H:%M"),
-            "end": pe.strftime("%H:%M"),
-            "quality": quality,
-            "icon": icon,
-            "recommended": quality == "auspicious",
-            "night": True,
-        })
-
-    return results
+    moon, sun = get_sidereal_longitudes(dt)
+    nakshatra = get_nakshatra(moon)
+    score = get_muhurta_score(current["name"], nakshatra, get_tithi(moon, sun), get_yoga(moon, sun))
+    return {
+        "score": score["score"],
+        "nakshatra": nakshatra["name"],
+        "nakshatra_grade": score["nakshatra_grade"],
+        "nakshatra_multiplier": score["nakshatra_multiplier"],
+        "choghadiya_current": current,
+        "choghadiya_slots": [slot for _, _, slot in periods],
+    }
 
 
 def get_muhurta_score(

@@ -351,6 +351,46 @@ def test_route_interpretation_swiss_success():
     assert resp.json()["top_favourable"][0]["planet1"] == "sun"
 
 
+def _interpretation(aspect_types, muhurta):
+    """Call the route with fixed aspects and a fixed (or failing) muhurta."""
+    from api.services.astro import AspectsResult
+
+    aspects = []
+    for name in aspect_types:
+        aspect = _Aspect()
+        aspect.aspect_type = type("T", (), {"name": name, "value": name})()
+        aspects.append(aspect)
+    outcome = {"side_effect": muhurta} if isinstance(muhurta, Exception) else {"return_value": muhurta}
+    with (
+        patch("api.services.astro.AstroService.compute_aspects", return_value=AspectsResult(aspects=aspects)),
+        patch("api.services.astro.AstroService.compute_muhurta", **outcome),
+    ):
+        resp = client.get("/api/v1/astro/interpretation")
+    assert resp.status_code == 200
+    return resp.json()
+
+
+def test_interpretation_can_advise_to_stay_out():
+    body = _interpretation(["square"], {"score": 30})
+    assert body["verdict"] == "avoid"
+    assert body["top_favourable"] == []  # "unfavourable" is not "favourable"
+    assert len(body["top_unfavourable"]) == 1
+
+
+def test_interpretation_favourable():
+    body = _interpretation(["trine"], {"score": 84})
+    assert body["verdict"] == "favourable"
+    assert body["top_unfavourable"] == []
+
+
+def test_interpretation_without_muhurta_has_no_numbers():
+    body = _interpretation(["trine"], RuntimeError("no panchanga"))
+    assert body["verdict"] == "unavailable"
+    assert body["muhurta_score"] is None
+    assert body["composite_score"] is None
+    assert body["choghadiya_current"] is None
+
+
 # ── import/package hygiene ───────────────────────────────────────────────
 
 

@@ -486,32 +486,27 @@ def get_interpretation(request: Request):
             }
         )
 
-    fav_scores = [a["score"] for a in aspect_records if "favourable" in a["label"]]
-    unfav_scores = [a["score"] for a in aspect_records if "unfavourable" in a["label"]]
+    # Exact labels: "favourable" is also a substring of "unfavourable".
+    favourable = [a for a in aspect_records if a["label"] in ("favourable", "slightly_favourable")]
+    unfavourable = [a for a in aspect_records if a["label"] in ("unfavourable", "slightly_unfavourable")]
+    fav_scores = [a["score"] for a in favourable]
+    unfav_scores = [a["score"] for a in unfavourable]
     aspect_avg = (sum(fav_scores) + sum(unfav_scores)) / max(len(fav_scores) + len(unfav_scores), 1)
 
-    # Simple Muhurta from Nakshatra
-    panchanga_source = "unavailable"
+    # Muhurta from the current Choghadiya and Nakshatra
     try:
-        from core.panchanga import calculate_panchanga, get_choghadiya
-
-        panchanga = calculate_panchanga(dt)
-        n = panchanga.get("nakshatra", {}) if isinstance(panchanga, dict) else {}
-        n_name = n.get("name") if isinstance(n, dict) else None
-        n_good = n.get("good") if isinstance(n, dict) else None
-        n_grade = None if n_good is None else ("good" if n_good else "mixed")
-        n_mult = None if n_good is None else (0.8 if n_good else 0.5)
-        muhurta_score = None if n_good is None else (90 if n_good else 50)
-        slots = get_choghadiya(dt) if callable(get_choghadiya) else []
-        current = slots[0] if slots else None
+        muhurta = AstroService().compute_muhurta(dt)
         panchanga_source = "swiss_ephemeris"
-    except Exception:
-        n_name = None
-        n_grade = None
-        n_mult = None
-        muhurta_score = None
-        slots = []
-        current = None
+    except Exception as exc:
+        logging.getLogger("api.main").warning("muhurta_unavailable: %s", exc)
+        muhurta = {}
+        panchanga_source = "unavailable"
+    muhurta_score = muhurta.get("score")
+    n_name = muhurta.get("nakshatra")
+    n_grade = muhurta.get("nakshatra_grade")
+    n_mult = muhurta.get("nakshatra_multiplier")
+    current = muhurta.get("choghadiya_current")
+    slots = muhurta.get("choghadiya_slots", [])
 
     composite = (
         round(max(0, min(100, 50 + aspect_avg * 5 + muhurta_score * 0.3)), 1)
@@ -540,6 +535,8 @@ def get_interpretation(request: Request):
         "choghadiya_current": (
             {
                 "name": current.get("name", "?") if isinstance(current, dict) else None,
+                "start": current.get("start"),
+                "end": current.get("end"),
                 "icon": current.get("icon") if isinstance(current, dict) else None,
                 "quality": current.get("quality") if isinstance(current, dict) else None,
                 "recommended": current.get("recommended") if isinstance(current, dict) else None,
@@ -568,7 +565,7 @@ def get_interpretation(request: Request):
                 "orb": a["orb"],
                 "score": a["score"],
             }
-            for a in sorted([a for a in aspect_records if "favourable" in a["label"]], key=lambda x: -x["score"])[:5]
+            for a in sorted(favourable, key=lambda x: -x["score"])[:5]
         ],
         "top_unfavourable": [
             {
@@ -579,7 +576,7 @@ def get_interpretation(request: Request):
                 "orb": a["orb"],
                 "score": a["score"],
             }
-            for a in sorted([a for a in aspect_records if "unfavourable" in a["label"]], key=lambda x: x["score"])[:5]
+            for a in sorted(unfavourable, key=lambda x: x["score"])[:5]
         ],
         "aspects_source": aspects_source,
         "panchanga_source": panchanga_source,
