@@ -448,7 +448,7 @@ from data_room.resolvers import (  # resolvers/<provider>/*.py
 
 **Module:** `file trading_engine/signals/production_strategy.py`
 
-- 70% XAUUSD 4H Improved (Sharpe 1.97)
+- 70% XAUUSD 4H Improved — no edge found: 50.1% of 3 842 signals right, a loss after fees (history check 2026-12-30, `file scripts/signal_history_check.py`). Do not present as a forecast
 - 30% Multi-TF WFA Gate placeholder
 - Dynamic risk: ATR-based volatility regime detection
 - Structured logging with `trading_engine.sprint_b` logger
